@@ -1,5 +1,7 @@
-
 # Self-contained UAT stack: the app and its own Redis on a private network.
+# Own project name so this stack never replaces the prod one (same service names)
+name: jackson-backend-uat
+
 services:
   app:
     build:
@@ -9,8 +11,8 @@ services:
     container_name: jackson-app-uat
     restart: always
     environment:
-      # Overrides any REDIS_URL baked into the image from .env
-      - REDIS_URL=redis://jackson-redis-uat:6379
+      # Overrides REDIS_URL from .env: password-protected, internal network only
+      - REDIS_URL=redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@jackson-redis-uat:6379
     ports:
       - "8000:8000"
     depends_on:
@@ -22,7 +24,8 @@ services:
     image: redis:7
     container_name: jackson-redis-uat
     restart: always
-    # No host port: only the app container can reach it
+    # Never publish Redis: an open Redis gets the server hacked within hours
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}", "--protected-mode", "yes"]
     volumes:
       - redis-uat-data:/data
     networks:

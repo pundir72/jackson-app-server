@@ -478,6 +478,8 @@ describe('client-game task imports', () => {
       .send({ tasks, previewHash: preview.body.data.hash });
     expect(applied.status).toBe(200);
     expect(await GameTask.countDocuments({ gameId: game._id, externalTaskId: 'ev_level20' })).toBe(1);
+    const stored = await GameTask.findOne({ gameId: game._id, externalTaskId: 'ev_level20' }).lean();
+    expect(stored).toMatchObject({ rewardValue: 10, isActive: true, eventTypes: ['milestone'], order: 3, classificationSource: 'admin' });
 
     const again = await request(app)
       .post(`/api/admin/direct-games/games/${game._id}/task-import/preview`)
@@ -521,6 +523,84 @@ describe('client-game task imports', () => {
       .set('Authorization', `Bearer ${tokenFor(admin)}`)
       .send({ tasks, previewHash: updatePreview.body.data.hash });
     expect(concurrent.status).toBe(409);
+  });
+
+  const post = (path, body, user = admin) => request(app)
+    .post(`/api/admin/direct-games/games/${game._id}/task-import/${path}`)
+    .set('Authorization', `Bearer ${tokenFor(user)}`)
+    .send(body);
+
+  test('re-import only changes order and keeps admin edits', async () => {
+    await GameTask.updateOne({ _id: taskOne._id }, { rewardValue: 777, isActive: false, name: 'Edited name', eventTypes: ['purchase'] });
+    const tasks = [importRow({ externalTaskId: 'ev_level5', order: 9, rewardValue: 1, isActive: true, name: 'CSV name', eventTypes: ['install'] })];
+    const preview = await post('preview', { tasks });
+    expect(preview.status).toBe(200);
+    expect(preview.body.data.counts).toMatchObject({ create: 0, update: 1, unchanged: 0 });
+    expect(preview.body.data.rows[0]).toMatchObject({ action: 'update', changes: ['order'] });
+
+    const applied = await post('apply', { tasks, previewHash: preview.body.data.hash });
+    expect(applied.status).toBe(200);
+    expect(applied.body.data.counts.update).toBe(1);
+    const docs = await GameTask.find({ gameId: game._id, externalTaskId: 'ev_level5' }).lean();
+    expect(docs).toHaveLength(1);
+    expect(docs[0]).toMatchObject({ order: 9, rewardValue: 777, isActive: false, name: 'Edited name', eventTypes: ['purchase'] });
+
+    const same = await post('preview', { tasks });
+    expect(same.body.data.rows[0].action).toBe('unchanged');
+  });
+
+  test('applying the same preview twice creates no duplicates', async () => {
+    const tasks = [importRow()];
+    const preview = await post('preview', { tasks });
+    const [a, b] = await Promise.all([
+      post('apply', { tasks, previewHash: preview.body.data.hash }),
+      post('apply', { tasks, previewHash: preview.body.data.hash }),
+    ]);
+    expect([a.status, b.status]).toContain(200);
+    const retry = await post('apply', { tasks, previewHash: preview.body.data.hash });
+    expect(retry.status).toBe(409);
+    expect(await GameTask.countDocuments({ gameId: game._id, externalTaskId: 'ev_level20' })).toBe(1);
+  });
+
+  test('non-adjust game returns 404', async () => {
+    const other = await Game.create({ gameId: 'partner-1', title: 'Partner', description: 'p', sdkProvider: 'partner', xptrRules: 'none', createdBy: admin._id });
+    const res = await request(app)
+      .post(`/api/admin/direct-games/games/${other._id}/task-import/preview`)
+      .set('Authorization', `Bearer ${tokenFor(admin)}`)
+      .send({ tasks: [importRow()] });
+    expect(res.status).toBe(404);
+  });
+
+  test('non-admin is refused', async () => {
+    const res = await post('preview', { tasks: [importRow()] }, player);
+    expect([401, 403]).toContain(res.status);
+    const anon = await request(app).post(`/api/admin/direct-games/games/${game._id}/task-import/preview`).send({ tasks: [importRow()] });
+    expect([401, 403]).toContain(anon.status);
+  });
+
+  test('changed tasks with an old hash are refused with 409', async () => {
+    const tasks = [importRow({ externalTaskId: 'ev_level5', order: 9 })];
+    const preview = await post('preview', { tasks });
+    await GameTask.updateOne({ _id: taskOne._id }, { rewardValue: 5, updatedAt: new Date() });
+    const res = await post('apply', { tasks, previewHash: preview.body.data.hash });
+    expect(res.status).toBe(409);
+    expect((await GameTask.findById(taskOne._id).lean()).order).toBe(1);
+  });
+
+  test.each([
+    ['blank string', ''], ['null', null], ['numeric string', '10'], ['fractional coins', 1.5], ['too large', 100001], ['negative', -1],
+  ])('rejects invalid rewardValue: %s', async (_label, rewardValue) => {
+    const res = await post('preview', { tasks: [importRow({ rewardValue })] });
+    expect(res.status).toBe(400);
+    expect(res.body.errors.some((e) => e.field === 'rewardValue')).toBe(true);
+  });
+
+  test('rejects non-integer or string order', async () => {
+    for (const order of ['3', 1.5, 0]) {
+      const res = await post('preview', { tasks: [importRow({ order })] });
+      expect(res.status).toBe(400);
+      expect(res.body.errors.some((e) => e.field === 'order')).toBe(true);
+    }
   });
 });
 

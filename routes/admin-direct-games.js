@@ -44,6 +44,11 @@ const IMPORT_FIELDS = [
   'order', 'isRepeatable', 'isActive', 'eventTypes',
 ];
 
+const MAX_REWARD_VALUE = 100000;
+const MAX_ORDER = 10000;
+
+class ImportConflict extends Error {}
+
 const importError = (row, field, message) => ({ row, field, message });
 
 /**
@@ -61,8 +66,8 @@ function normaliseImportRows(rows) {
     const token = typeof raw?.externalTaskId === 'string' ? raw.externalTaskId.trim() : '';
     const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
     const completionRule = typeof raw?.completionRule === 'string' ? raw.completionRule.trim() : '';
-    const rewardValue = Number(raw?.rewardValue);
-    const order = Number(raw?.order);
+    const rewardValue = raw?.rewardValue;
+    const order = raw?.order;
     const eventTypes = Array.isArray(raw?.eventTypes) ? [...new Set(raw.eventTypes)] : [];
 
     if (!token) errors.push(importError(row, 'externalTaskId', 'Adjust event token is required'));
@@ -71,8 +76,14 @@ function normaliseImportRows(rows) {
     if (!name) errors.push(importError(row, 'name', 'Task name is required'));
     if (!completionRule) errors.push(importError(row, 'completionRule', 'Completion rule is required'));
     if (!['coins', 'xp'].includes(raw?.rewardType)) errors.push(importError(row, 'rewardType', 'Reward type must be coins or xp'));
-    if (!Number.isFinite(rewardValue) || rewardValue < 0) errors.push(importError(row, 'rewardValue', 'Reward value must be zero or greater'));
-    if (!Number.isInteger(order) || order < 1) errors.push(importError(row, 'order', 'Order must be a positive integer'));
+    if (typeof rewardValue !== 'number' || !Number.isFinite(rewardValue) || rewardValue < 0 || rewardValue > MAX_REWARD_VALUE) {
+      errors.push(importError(row, 'rewardValue', `Reward value must be a number between 0 and ${MAX_REWARD_VALUE}`));
+    } else if (raw?.rewardType === 'coins' && !Number.isInteger(rewardValue)) {
+      errors.push(importError(row, 'rewardValue', 'Coin rewards must be whole numbers'));
+    }
+    if (typeof order !== 'number' || !Number.isInteger(order) || order < 1 || order > MAX_ORDER) {
+      errors.push(importError(row, 'order', `Order must be a positive integer up to ${MAX_ORDER}`));
+    }
     if (!eventTypes.length) errors.push(importError(row, 'eventTypes', 'At least one event classification is required'));
     const invalidTypes = eventTypes.filter((type) => !IMPORT_EVENT_TYPES.includes(type));
     if (invalidTypes.length) errors.push(importError(row, 'eventTypes', `Invalid event classification: ${invalidTypes.join(', ')}`));
@@ -127,10 +138,19 @@ async function buildImportPreview(game, rawRows, userId) {
 
   const actions = rows.map((row) => {
     const prior = byToken.get(row.externalTaskId)?.[0];
-    const payload = taskPayload(row, userId);
-    const unchanged = prior && IMPORT_FIELDS.every((field) => JSON.stringify(prior[field]) === JSON.stringify(payload[field]))
-      && prior.classificationSource === 'admin';
-    return { ...row, action: !prior ? 'create' : unchanged ? 'unchanged' : 'update', taskId: prior?._id?.toString() || null, currentFingerprint: prior ? taskFingerprint(prior) : null };
+    // An existing task is only ever re-ordered: admin edits to its name, rule,
+    // reward, flags and classification are never overwritten by a re-import.
+    const action = !prior ? 'create' : prior.order === row.order ? 'unchanged' : 'update';
+    return {
+      ...row,
+      action,
+      changes: action === 'update' ? ['order'] : [],
+      taskId: prior?._id?.toString() || null,
+      priorOrder: prior ? prior.order : null,
+      priorUpdatedAt: prior ? prior.updatedAt : null,
+      priorUpdatedBy: prior ? prior.updatedBy : null,
+      currentFingerprint: prior ? taskFingerprint(prior) : null,
+    };
   });
   const counts = actions.reduce((all, row) => ({ ...all, [row.action]: (all[row.action] || 0) + 1 }), { create: 0, update: 0, unchanged: 0 });
   return { errors: [], rows: actions, counts, hash: importHash(rows, actions.map(({ action, taskId, currentFingerprint }) => ({ action, taskId, currentFingerprint }))) };
@@ -257,7 +277,7 @@ router.post('/games/:id/task-import/apply', async (req, res) => {
     }
 
     const created = [];
-    const originals = [];
+    const reordered = [];
     const results = [];
     try {
       for (const row of preview.rows) {
@@ -265,32 +285,63 @@ router.post('/games/:id/task-import/apply', async (req, res) => {
           results.push({ sourceRow: row.sourceRow, token: row.externalTaskId, action: 'unchanged', taskId: row.taskId });
           continue;
         }
-        const payload = taskPayload(row, req.user.userId);
         if (row.action === 'create') {
-          const task = await GameTask.create({ ...payload, gameId: game._id, createdBy: req.user.userId });
+          // Atomic per (gameId, externalTaskId): the upsert only inserts when no
+          // task holds the token, so a retry or second admin cannot add a copy.
+          const payload = taskPayload(row, req.user.userId);
+          const found = await GameTask.findOneAndUpdate(
+            { gameId: game._id, externalTaskId: row.externalTaskId },
+            { $setOnInsert: { ...payload, gameId: game._id, createdBy: req.user.userId } },
+            { upsert: true, new: true, includeResultMetadata: true, runValidators: true, setDefaultsOnInsert: true }
+          );
+          const task = found.value;
+          if (found.lastErrorObject?.updatedExisting) throw new ImportConflict(`Task for ${row.externalTaskId} was created while this import was being applied`);
           created.push(task._id);
+          // The collection has no unique index on this pair, so two upserts racing
+          // past each other could both insert. Detect that and back ours out.
+          if (await GameTask.countDocuments({ gameId: game._id, externalTaskId: row.externalTaskId }) > 1) {
+            throw new ImportConflict(`Task for ${row.externalTaskId} was created while this import was being applied`);
+          }
           results.push({ sourceRow: row.sourceRow, token: row.externalTaskId, action: 'created', taskId: task._id });
         } else {
-          const prior = await GameTask.findOne({ _id: row.taskId, gameId: game._id });
-          if (!prior) throw new Error(`Task for ${row.externalTaskId} changed while this import was being applied`);
-          originals.push(prior.toObject());
-          Object.assign(prior, payload);
-          await prior.save();
-          results.push({ sourceRow: row.sourceRow, token: row.externalTaskId, action: 'updated', taskId: prior._id });
+          // Order-only update, conditional on the task being as previewed.
+          const updated = await GameTask.findOneAndUpdate(
+            { _id: row.taskId, gameId: game._id, order: row.priorOrder, updatedAt: row.priorUpdatedAt },
+            { $set: { order: row.order, updatedBy: req.user.userId } },
+            { new: true }
+          );
+          if (!updated) throw new ImportConflict(`Task for ${row.externalTaskId} changed while this import was being applied`);
+          reordered.push({ _id: row.taskId, order: row.priorOrder, updatedAt: row.priorUpdatedAt, updatedBy: row.priorUpdatedBy });
+          results.push({ sourceRow: row.sourceRow, token: row.externalTaskId, action: 'updated', taskId: updated._id, changes: ['order'] });
         }
       }
     } catch (writeError) {
       // Standalone Mongo deployments cannot use transactions. Compensate every
       // completed write so a failed import never leaves a partial task set.
-      await GameTask.deleteMany({ _id: { $in: created } });
-      for (const original of originals.reverse()) {
-        await GameTask.replaceOne({ _id: original._id }, original, { runValidators: true });
+      // Each step is isolated so one failure cannot skip the rest, and the
+      // original error is what the caller sees.
+      try {
+        await GameTask.deleteMany({ _id: { $in: created } });
+      } catch (rollbackError) {
+        console.error('Task import rollback failed (delete created tasks):', rollbackError);
+      }
+      for (const original of reordered.reverse()) {
+        try {
+          await GameTask.updateOne(
+            { _id: original._id },
+            { $set: { order: original.order, updatedAt: original.updatedAt, updatedBy: original.updatedBy } },
+            { timestamps: false }
+          );
+        } catch (rollbackError) {
+          console.error(`Task import rollback failed (restore order of ${original._id}):`, rollbackError);
+        }
       }
       throw writeError;
     }
 
     res.json({ success: true, message: 'Task import applied', data: { counts: preview.counts, results } });
   } catch (error) {
+    if (error instanceof ImportConflict) return res.status(409).json({ success: false, message: error.message });
     res.status(500).json({ success: false, message: 'Failed to apply task import', error: error.message });
   }
 });

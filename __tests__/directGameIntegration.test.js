@@ -678,3 +678,41 @@ describe('discover', () => {
     expect(ids).not.toContain('client-game-unset');
   });
 });
+
+describe('deleted user and install state', () => {
+  test('a valid token for a deleted user is rejected with 401 USER_NOT_FOUND', async () => {
+    const token = tokenFor(player);
+    await User.deleteOne({ _id: player._id });
+
+    const res = await request(app).get(`/api/game/${game._id}/tasks`).set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(401);
+    expect(res.body.success).toBe(false);
+    expect(res.body.error.code).toBe('USER_NOT_FOUND');
+  });
+
+  test('an existing active user still gets through', async () => {
+    const res = await request(app)
+      .get(`/api/game/${game._id}/tasks`)
+      .set('Authorization', `Bearer ${tokenFor(player)}`);
+    expect(res.status).toBe(200);
+  });
+
+  test('tasks report installed false before launch and true after', async () => {
+    const tasksData = async () => {
+      const res = await request(app)
+        .get(`/api/game/${game._id}/tasks`)
+        .set('Authorization', `Bearer ${tokenFor(player)}`);
+      expect(res.status).toBe(200);
+      return res.body.data;
+    };
+
+    const before = await tasksData();
+    expect(before.installed).toBe(false);
+    expect(before.installedAt).toBeNull();
+
+    await launch(player);
+    const after = await tasksData();
+    expect(after.installed).toBe(true);
+    expect(after.installedAt).toBeTruthy();
+  });
+});

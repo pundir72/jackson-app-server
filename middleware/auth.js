@@ -47,7 +47,17 @@ module.exports = async (req, res, next) => {
     
     // Check if user account status allows access (only active users can access protected routes)
     const user = await User.findById(decoded.userId);
-    if (user && user.role === 'USER' && user.profile && user.profile.status !== 'active') {
+    if (!user) {
+      return res.status(401).json({
+        success: false,
+        error: {
+          message: 'User not found',
+          code: 'USER_NOT_FOUND',
+          statusCode: 401
+        }
+      });
+    }
+    if (user.role === 'USER' && user.profile && user.profile.status !== 'active') {
       const status = user.profile.status;
       const statusReason = user.profile.statusReason;
       
@@ -80,6 +90,8 @@ module.exports = async (req, res, next) => {
       success: false,
       error: {
         message: 'Token is not valid',
+        // Only a bad or expired token is a dead session; the app signs out on it
+        code: ['JsonWebTokenError', 'TokenExpiredError'].includes(err.name) ? 'TOKEN_INVALID' : undefined,
         statusCode: 401,
         stack: err.stack
       }

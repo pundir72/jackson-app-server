@@ -2320,7 +2320,7 @@ router.get("/downloaded/:gameId", protect, async (req, res) => {
 
     // Find game in user's downloaded games
     const userGame = user.games?.find(
-      (g) => String(g.gameId) === String(gameId),
+      (g) => String(g.gameId) === String(game._id),
     );
     if (!userGame) {
       return res.status(404).json({
@@ -2411,6 +2411,9 @@ router.get("/:gameId/tasks", protect, async (req, res) => {
     }
 
     const userGames = user?.games || [];
+    const installedEntry = userGames.find(
+      (g) => String(g.gameId) === String(game._id),
+    );
     const sortedGames = [...userGames].sort((a, b) => {
       const dateA = new Date(a.installedAt || a.date || a.firstPlayed || 0);
       const dateB = new Date(b.installedAt || b.date || b.firstPlayed || 0);
@@ -2625,6 +2628,8 @@ router.get("/:gameId/tasks", protect, async (req, res) => {
       data: {
         tasks: formattedTasks,
         totalTasks: formattedTasks.length,
+        installed: !!installedEntry,
+        installedAt: installedEntry?.installedAt || null,
       },
     });
   } catch (error) {

@@ -42,7 +42,7 @@ async function ensureLedgerEntry({ referenceId, userId, game, task, amounts, sou
     type: 'credit',
     amount: isCoins ? amounts.coins : amounts.xp,
     balanceType: isCoins ? 'coins' : 'xp',
-    description: `Game task completed - ${game.title} - ${task.name}`,
+    description: `Game task completed - ${game.title || game.gameDetails?.name || "Game"} - ${task.name || "Task"}`,
     status: 'completed',
     referenceId,
     gameId: game.gameId,

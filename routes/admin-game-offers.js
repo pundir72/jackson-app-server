@@ -19,6 +19,10 @@ const {
 const User = require("../models/User");
 const besitosController = require("../controllers/besitos.controller");
 const bitlabsController = require("../controllers/bitlabs.controller");
+const {
+  findBitlabsGameOffers,
+  offerCategoryName,
+} = require("../utils/bitlabsGameLookup");
 
 // Admin authentication middleware
 const { adminAuth } = require("../middleware/adminAuth");
@@ -1131,8 +1135,7 @@ router.post(
         }
         external = ext.data[0];
       } else if (sdkProvider === "bitlabs") {
-        // Fetch from Bitlabs using cached offers
-        const bitlabsOfferCache = require("../utils/bitlabsOfferCache");
+        // Fetch from Bitlabs: cache first, then the Publisher catalog fallback
         const gameIdToFind = req.body.gameId?.toString().trim();
         const country = req.body.country || "US"; // Country filter for Bitlabs API
 
@@ -1144,26 +1147,6 @@ router.post(
           });
         }
 
-        // console.log(`Looking for Bitlabs game with ID: ${gameIdToFind}`);
-
-        // Helper function to check if offer matches gameId
-        const matchesGameId = (offer) => {
-          const offerId =
-            offer.id?.toString() ||
-            offer.offer_id?.toString() ||
-            offer.game_id?.toString() ||
-            "";
-          const productId =
-            offer.product_id?.toString() || offer.productId?.toString() || "";
-          const appId = offer.app_metadata?.app_id?.toString() || "";
-
-          return (
-            offerId === gameIdToFind ||
-            productId === gameIdToFind ||
-            appId === gameIdToFind
-          );
-        };
-
         // Try multiple query combinations to find the game (with country filter)
         const queryCombinations = [
           { country, is_game: true }, // Country + game filter (most targeted)
@@ -1174,71 +1157,25 @@ router.post(
           {}, // No filters (last resort)
         ];
 
-        let offers = [];
-        let found = false;
-
-        // Try each query combination
-        for (const queryParams of queryCombinations) {
-          try {
-            // console.log(`Trying query: ${JSON.stringify(queryParams)}`);
-            offers = await bitlabsOfferCache.getOffers(queryParams);
-            // console.log(
-            //   `Found ${offers.length} offers with query: ${JSON.stringify(
-            //     queryParams
-            //   )}`
-            // );
-
-            // Search in current offers
-            external = offers.find(matchesGameId);
-
-            if (external) {
-              // console.log(
-              //   `✅ Found game in Bitlabs: ${JSON.stringify({
-              //     id: external.id,
-              //     gameId: external.gameId,
-              //     title: external.title,
-              //   })}`
-              // );
-              found = true;
-              break;
-            }
-
-            // If not found, try refreshing cache for this query
-            // console.log(
-            //   `Game not found in cache, refreshing for query: ${JSON.stringify(
-            //     queryParams
-            //   )}`
-            // );
-            const refreshedOffers = await bitlabsOfferCache.refreshOffers(
-              queryParams
-            );
-            // console.log(`Refreshed ${refreshedOffers.length} offers`);
-
-            external = refreshedOffers.find(matchesGameId);
-
-            if (external) {
-              // console.log(
-              //   `✅ Found game after refresh: ${JSON.stringify({
-              //     id: external.id,
-              //     gameId: external.gameId,
-              //     title: external.title,
-              //   })}`
-              // );
-              found = true;
-              break;
-            }
-          } catch (error) {
-            console.error(
-              `Error fetching offers for query ${JSON.stringify(queryParams)}:`,
-              error.message
-            );
-            // Continue to next query combination
-          }
+        let lookup = { found: [], searched: 0, sample: [] };
+        try {
+          lookup = await findBitlabsGameOffers({
+            ids: [gameIdToFind],
+            country,
+            cacheQueries: queryCombinations,
+            refreshOnMiss: true,
+          });
+        } catch (error) {
+          console.error(
+            `Error fetching Bitlabs offers for gameId ${gameIdToFind}:`,
+            error.message
+          );
+          lookup = { ...lookup, publisherError: error.message };
         }
+        external = lookup.found[0];
 
-        if (!found || !external) {
-          // Log available offer IDs for debugging
-          const sampleIds = offers.slice(0, 5).map((o) => ({
+        if (!external) {
+          const sampleIds = lookup.sample.map((o) => ({
             id: o.id,
             gameId: o.gameId,
             productId: o.productId,
@@ -1246,17 +1183,20 @@ router.post(
           }));
 
           console.error(
-            `❌ Game not found. Searched ${offers.length} offers. Sample IDs:`,
+            `❌ Game not found. Searched ${lookup.searched} offers. Sample IDs:`,
             sampleIds
           );
 
           return res.status(404).json({
             success: false,
-            message: `External game not found for the provided gameId "${gameIdToFind}" in Bitlabs. Searched ${offers.length} offers.`,
+            message: `External game not found for the provided gameId "${gameIdToFind}" in Bitlabs. Searched ${lookup.searched} offers.`,
             error: "EXTERNAL_GAME_NOT_FOUND",
             searchedGameId: gameIdToFind,
-            offersSearched: offers.length,
+            offersSearched: lookup.searched,
             sampleOfferIds: sampleIds,
+            ...(lookup.publisherError
+              ? { publisherError: lookup.publisherError }
+              : {}),
           });
         }
       } else {
@@ -1359,16 +1299,21 @@ router.post(
         id: external.id || "",
         name: external.title || external.name || gameData.title,
         description: external.description || gameData.description,
-        image: external.image || external.large_image || "",
-        square_image: external.square_image || "",
-        large_image: external.large_image || external.image || "",
+        image:
+          external.image ||
+          external.large_image ||
+          external.icon_url ||
+          external.creatives?.images?.["600x300"] ||
+          "",
+        square_image: external.square_image || external.icon_url || "",
+        large_image:
+          external.large_image ||
+          external.image ||
+          external.creatives?.images?.["600x300"] ||
+          "",
         category:
-          Array.isArray(external.categories) &&
-          external.categories[0] &&
-          external.categories[0].name
-            ? external.categories[0].name
-            : external.category || "",
-        downloadUrl: external.url || "",
+          offerCategoryName(external) || external.category || "",
+        downloadUrl: external.url || external.click_url || "",
       };
 
       // Store complete raw data from third-party API (Besitos, Bitlabs, etc.)
@@ -6615,9 +6560,6 @@ router.post("/non-game-offers/sync/affise", adminAuth, async (req, res) => {
  */
 router.post("/games/sync/bitlabs", adminAuth, async (req, res) => {
   try {
-    const bitlabsService = require("../services/bitlabs.service");
-    const bitlabsOfferCache = require("../utils/bitlabsOfferCache");
-
     const {
       gameIds,
       country = "US",
@@ -6635,19 +6577,22 @@ router.post("/games/sync/bitlabs", adminAuth, async (req, res) => {
       });
     }
 
-    // Fetch game offers from Bitlabs
+    // Fetch game offers from Bitlabs: cache first, then the Publisher catalog
+    // (the same catalog the admin list shows) for any id the cache does not have.
     const queryParams = {
       is_game: true,
       country,
       devices: Array.isArray(devices) ? devices : [devices],
     };
 
-    let offers = [];
+    let lookup;
     try {
-      offers = await bitlabsOfferCache.getOffers(queryParams);
-      if (offers.length === 0) {
-        offers = await bitlabsOfferCache.refreshOffers(queryParams);
-      }
+      lookup = await findBitlabsGameOffers({
+        ids: gameIds.map(String),
+        country,
+        devices: queryParams.devices,
+        cacheQueries: [queryParams],
+      });
     } catch (e) {
       console.error("Failed to fetch Bitlabs game offers:", e);
       return res.status(503).json({
@@ -6657,22 +6602,22 @@ router.post("/games/sync/bitlabs", adminAuth, async (req, res) => {
       });
     }
 
-    if (offers.length === 0) {
+    if (lookup.found.length === 0 && lookup.publisherError) {
+      return res.status(503).json({
+        success: false,
+        message: "Failed to fetch game offers from Bitlabs API",
+        error: lookup.publisherError,
+      });
+    }
+
+    if (lookup.searched === 0) {
       return res.status(404).json({
         success: false,
         message: "No game offers found from Bitlabs API",
       });
     }
 
-    const idSet = new Set(gameIds.map(String));
-    const gamesToSync = offers.filter((offer) => {
-      const offerId =
-        offer.id?.toString() ||
-        offer.offer_id?.toString() ||
-        offer.game_id?.toString() ||
-        "";
-      return idSet.has(offerId);
-    });
+    const gamesToSync = lookup.found;
 
     if (gamesToSync.length === 0) {
       return res.status(404).json({
@@ -6717,9 +6662,7 @@ router.post("/games/sync/bitlabs", adminAuth, async (req, res) => {
           },
           metadata: {
             genre:
-              Array.isArray(offer.categories) && offer.categories[0]?.name
-                ? offer.categories[0].name
-                : offer.category || "General",
+              offerCategoryName(offer) || offer.category || "General",
             difficulty: "easy",
             estimatedPlayTime: Math.max(
               1,
@@ -6754,9 +6697,7 @@ router.post("/games/sync/bitlabs", adminAuth, async (req, res) => {
             large_image:
               offer.creatives?.images?.["600x300"] || "",
             category:
-              Array.isArray(offer.categories) && offer.categories[0]?.name
-                ? offer.categories[0].name
-                : offer.category || "General",
+              offerCategoryName(offer) || offer.category || "General",
             downloadUrl: offer.click_url || "",
           },
           isActive: autoActivate !== false,

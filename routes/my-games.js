@@ -588,7 +588,7 @@ router.post('/booster/claim', protect, async (req, res) => {
     const { gameId } = req.body; // Check if gameId is passed in request
     if (gameId) {
       const Game = require('../models/Game');
-      gameDoc = await Game.findOne({ gameId: gameId }).select('_id gameId').lean();
+      gameDoc = await Game.findOne({ gameId: gameId }).select('_id gameId title').lean();
     }
 
     // Create transaction record
@@ -597,7 +597,7 @@ router.post('/booster/claim', protect, async (req, res) => {
       type: 'credit',
       amount: boosterReward.coins,
       balanceType: 'coins',
-      description: `Booster reward from ${adProvider} ad${gameId ? ` - ${gameId}` : ''}`,
+      description: `Booster reward from ${adProvider} ad${gameId ? ` - ${gameDoc?.title || gameId}` : ''}`,
       status: 'completed',
       referenceId: `BOOSTER-${gameId || 'general'}-${Date.now()}`,
       gameId: gameDoc?.gameId || gameId || null,

@@ -433,7 +433,7 @@ router.post("/complete", protect, async (req, res) => {
     // Find Game document to get ObjectId for proper linking
     let gameDoc = null;
     if (gameId) {
-      gameDoc = await Game.findOne({ gameId: gameId }).select("_id").lean();
+      gameDoc = await Game.findOne({ gameId: gameId }).select("_id title").lean();
     }
 
     // Create transaction record
@@ -442,7 +442,7 @@ router.post("/complete", protect, async (req, res) => {
       type: "credit",
       amount: finalReward,
       balanceType: "coins",
-      description: `Game completed - ${gameId}`,
+      description: `Game completed - ${gameDoc?.title || gameId}`,
       status: "completed",
       referenceId: `GAME-${gameId}-${Date.now()}`,
       gameId,

@@ -997,7 +997,7 @@ router.get("/besitos/postback", async (req, res) => {
                     type: "credit",
                     amount: task.rewardType === "coins" ? rewardAmount : 0,
                     balanceType: task.rewardType === "coins" ? "coins" : "xp",
-                    description: `Game task completed via Besitos - ${game.title} - ${task.name}`,
+                    description: `Game task completed via Besitos - ${game.title || game.gameDetails?.name || "Game"} - ${task.name || "Task"}`,
                     status: "completed",
                     referenceId: `BESITOS-TASK-${gameIdString}-${taskIdString}-${Date.now()}`,
                     gameId: game.gameId,

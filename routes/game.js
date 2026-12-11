@@ -957,7 +957,7 @@ router.post("/earn", protect, async (req, res) => {
       return res.status(404).json({ success: false, message: "User not found" });
     }
 
-    const gameDoc = await Game.findOne({ gameId: safeGameId }).select("_id sdkProvider").lean();
+    const gameDoc = await Game.findOne({ gameId: safeGameId }).select("_id sdkProvider title").lean();
     if (!gameDoc) {
       return res.status(404).json({ success: false, message: "Game not found" });
     }
@@ -1061,7 +1061,7 @@ router.post("/earn", protect, async (req, res) => {
       type: "credit",
       amount: coinsNum,
       balanceType: "coins",
-      description: `Game earnings - ${safeGameId}${batchSuffixStr}`,
+      description: `Game earnings - ${gameDoc.title || (typeof gameTitle === "string" && gameTitle.trim()) || safeGameId}${batchSuffixStr}`,
       status: "completed",
       referenceId: `GAME-EARN-${safeGameId}-${Date.now()}`,
       gameId: safeGameId,
@@ -3415,7 +3415,7 @@ router.post("/:gameId/tasks/:taskId/complete", protect, async (req, res) => {
         // Create transaction record for revenue tracking
         let gameDoc = null;
         if (gameId) {
-          gameDoc = await Game.findById(gameId).select("_id gameId").lean();
+          gameDoc = await Game.findById(gameId).select("_id gameId title").lean();
         }
 
         const transaction = new Transaction({
@@ -3423,7 +3423,7 @@ router.post("/:gameId/tasks/:taskId/complete", protect, async (req, res) => {
           type: "credit",
           amount: task.rewardValue || 0,
           balanceType: "coins",
-          description: `Game task completed - ${gameId || "unknown"}`,
+          description: `Game task completed - ${gameDoc?.title || gameId || "Game"}${task.name ? ` - ${task.name}` : ""}`,
           status: "completed",
           referenceId: `GAME-TASK-${
             gameId || "unknown"
@@ -3779,7 +3779,7 @@ router.post("/:gameId/coin-box/transfer", protect, async (req, res) => {
     // Create transaction record for revenue tracking
     let gameDoc = null;
     if (gameId) {
-      gameDoc = await Game.findById(gameId).select("_id gameId").lean();
+      gameDoc = await Game.findById(gameId).select("_id gameId title").lean();
     }
 
     const transaction = new Transaction({
@@ -3787,7 +3787,7 @@ router.post("/:gameId/coin-box/transfer", protect, async (req, res) => {
       type: "credit",
       amount: coinBoxBalance,
       balanceType: "coins",
-      description: `Coin box transfer - ${gameId || "unknown"}`,
+      description: `Coin box transfer - ${gameDoc?.title || gameId || "unknown"}`,
       status: "completed",
       referenceId: `COIN-BOX-${gameId || "unknown"}-${Date.now()}`,
       gameId: gameDoc?.gameId || gameId || null,

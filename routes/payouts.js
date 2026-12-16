@@ -13,6 +13,29 @@ const PayoutRequest = require('../models/PayoutRequest');
 const ConversionSettings = require('../models/ConversionSettings');
 const { sendPayoutRequestConfirmationEmail } = require('../utils/email');
 
+/**
+ * Get payout limits for a product from Tremendous product data
+ * @param {Array} products - Array of Tremendous products
+ * @param {Array} selectedProductIds - Array of selected product IDs from reward.products
+ * @returns {Object} { minAmount, maxAmount, currency }
+ */
+function getPayoutLimitsForProducts(products, selectedProductIds) {
+  if (!products || !products.length || !selectedProductIds || !selectedProductIds.length) {
+    return { minAmount: 1, maxAmount: 10000, currency: 'USD' };
+  }
+
+  const selectedProducts = products.filter(p => selectedProductIds.includes(p.id));
+  if (!selectedProducts.length) {
+    return { minAmount: 1, maxAmount: 10000, currency: 'USD' };
+  }
+
+  const minAmount = Math.min(...selectedProducts.map(p => p.min_value?.denomination || 1));
+  const maxAmount = Math.max(...selectedProducts.map(p => p.max_value?.denomination || 10000));
+  const currency = selectedProducts[0]?.currency_code || 'USD';
+
+  return { minAmount, maxAmount, currency };
+}
+
 // Get available payout methods
 router.get('/methods', protect, async (req, res) => {
   try {
@@ -69,8 +92,8 @@ router.get('/methods', protect, async (req, res) => {
       description: product.description,
       icon: '🎁',
       isAvailable: true,
-      minAmount: product.min_value ? product.min_value.denomination : 5,
-      maxAmount: product.max_value ? product.max_value.denomination : 100,
+      minAmount: getPayoutLimitsForProducts(products, [product.id]).minAmount,
+      maxAmount: getPayoutLimitsForProducts(products, [product.id]).maxAmount,
       currency: product.currency_code || 'USD',
       processingTime: '1-24 hours',
       fees: 0,
@@ -252,14 +275,25 @@ router.post('/create', protect, async (req, res) => {
       });
     }
 
-    // Validate amount
-    const minAmount = 1; // $1.00 minimum
-    const maxAmount = 10000; // $10,000.00 maximum
+    // Validate amount against product limits
+    // reward.products holds Tremendous product ID strings, not product objects.
+    // Load the product catalog the same way GET /methods does, then resolve limits by ID.
+    const productsResult = await tremendous.getProducts(req.query || {});
+    let catalog = [];
+    if (productsResult.success) {
+      catalog = productsResult.data.products || [];
+    } else if (productsResult.fallback) {
+      catalog = productsResult.fallback.products || [];
+    }
+    const productIds = (products || []).map(p => (typeof p === 'string' ? p : p?.id)).filter(Boolean);
+    const limits = getPayoutLimitsForProducts(catalog, productIds);
+    const minAmount = limits.minAmount;
+    const maxAmount = limits.maxAmount;
 
     if (denomination < minAmount || denomination > maxAmount) {
       return res.status(400).json({
         success: false,
-        error: `Amount must be between $${minAmount} and $${maxAmount}`
+        error: `Amount must be between $${minAmount} and $${maxAmount} for the selected product(s)`
       });
     }
 
@@ -1431,4 +1465,5 @@ router.post('/webhook/tremendous', async (req, res) => {
 
 
 module.exports = router;
+module.exports.getPayoutLimitsForProducts = getPayoutLimitsForProducts;
 

@@ -622,6 +622,26 @@ const userSchema = new mongoose.Schema({
         }
     }],
 
+    // Blocked BitLabs offers per user (for LOCATION_NOT_ALLOWED / DEVICE_NOT_ALLOWED)
+    blockedOffers: [{
+        gameId: {
+            type: String
+        },
+        offerId: {
+            type: String
+        },
+        errorCode: {
+            type: Number
+        },
+        errorMessage: {
+            type: String
+        },
+        blockedAt: {
+            type: Date,
+            default: Date.now
+        }
+    }],
+
     // Tasks
     tasks: [{
         taskId: {

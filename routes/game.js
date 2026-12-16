@@ -1203,7 +1203,7 @@ router.get("/discover", protect, async (req, res) => {
 
     // Load user
     const user = await User.findById(userId)
-      .select("games profile onboarding location xp vip taskProgression device")
+      .select("games profile onboarding location xp vip taskProgression device blockedOffers")
       .lean();
 
     if (!user) {
@@ -1800,6 +1800,36 @@ router.get("/discover", protect, async (req, res) => {
       clickUrl,
     }));
     // ===== END REAL-TIME AVAILABILITY CHECKING =====
+
+    // Filter out BitLabs games blocked for this user (LOCATION_NOT_ALLOWED / DEVICE_NOT_ALLOWED)
+    if (user.blockedOffers && user.blockedOffers.length > 0) {
+      const blockedGameIds = new Set(
+        user.blockedOffers.map(b => String(b.gameId || b.offerId).trim().toLowerCase())
+      );
+      const beforeBlockedCount = allGames.length;
+      allGames = allGames.filter(g => {
+        const gameId = g.gameId || g.gameDetails?.id || g.metadata?.externalId;
+        return gameId ? !blockedGameIds.has(String(gameId).trim().toLowerCase()) : true;
+      });
+      console.log(`[DISCOVER] Filtered blocked BitLabs games: ${beforeBlockedCount} -> ${allGames.length} (excluded ${beforeBlockedCount - allGames.length})`);
+    }
+
+    // Apply country filter for BitLabs offers
+    // Games from BitLabs may have a countries array; only show if user's country matches
+    const userCountry = userProfile.country;
+    if (userCountry) {
+      const beforeCountryCount = allGames.length;
+      allGames = allGames.filter(g => {
+        // Only apply country filter for BitLabs games that have a countries array
+        const isBitlabsGame = g.sdkProvider && String(g.sdkProvider).toLowerCase() === 'bitlabs';
+        const hasCountries = Array.isArray(g.countries) && g.countries.length > 0;
+        if (isBitlabsGame && hasCountries) {
+          return g.countries.some(c => String(c).trim().toUpperCase() === String(userCountry).trim().toUpperCase());
+        }
+        return true; // Non-BitLabs games or games without country restrictions pass through
+      });
+      console.log(`[DISCOVER] Filtered by country (${userCountry}): ${beforeCountryCount} -> ${allGames.length} (excluded ${beforeCountryCount - allGames.length})`);
+    }
 
     // Apply display rule limit AFTER availability check
     const UI_SECTIONS_SKIP_DISPLAY_RULE_LIMIT = [

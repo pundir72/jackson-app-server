@@ -1521,7 +1521,14 @@ class BitlabsService {
       };
     } catch (error) {
       console.error("Bitlabs createClick error:", error);
-      throw error;
+      // Include error code for downstream handling (e.g., 2068 LOCATION_NOT_ALLOWED, 2067 DEVICE_NOT_ALLOWED)
+      const errorCode = error.response?.data?.error?.code || error.response?.data?.code || error.code;
+      const errorMessage = error.response?.data?.error?.message || error.response?.data?.message || error.message;
+      const enhancedError = new Error(errorMessage);
+      enhancedError.status = error.status || error.response?.status || 500;
+      enhancedError.code = errorCode;
+      enhancedError.originalError = error;
+      throw enhancedError;
     }
   }
 

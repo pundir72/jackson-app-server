@@ -95,15 +95,58 @@ router.get('/clicks', protect, async (req, res) => {
  * @access  Private
  */
 router.post('/clicks', protect, async (req, res) => {
+  const clickData = req.body || {};
   try {
     const user = await User.findById(req.user.userId);
-    const clickData = req.body;
     const result = await bitlabsService.createClick(clickData, user?._id?.toString());
     res.json(result);
   } catch (error) {
+    // Handle BitLabs permanent block codes: 2068 (LOCATION_NOT_ALLOWED), 2067 (DEVICE_NOT_ALLOWED)
+    if (error.code === 2068 || error.code === 2067) {
+      const userId = req.user.userId;
+      const offerId = clickData?.offerId || clickData?.offer_id;
+      const gameId = clickData?.gameId || clickData?.game_id;
+
+      if (userId && (offerId || gameId)) {
+        try {
+          const resolvedGameId = gameId || offerId;
+          const resolvedOfferId = offerId || gameId;
+          const User = require('../models/User');
+          await User.findOneAndUpdate(
+            {
+              _id: userId,
+              blockedOffers: {
+                $not: {
+                  $elemMatch: {
+                    gameId: resolvedGameId,
+                    offerId: resolvedOfferId,
+                    errorCode: error.code
+                  }
+                }
+              }
+            },
+            {
+              $addToSet: {
+                blockedOffers: {
+                  gameId: resolvedGameId,
+                  offerId: resolvedOfferId,
+                  errorCode: error.code,
+                  errorMessage: error.message,
+                  blockedAt: new Date()
+                }
+              }
+            }
+          );
+          console.log(`[BITLABS] Recorded blocked offer for user ${userId}: code=${error.code}, offerId=${offerId}, gameId=${gameId}`);
+        } catch (recordError) {
+          console.error('[BITLABS] Failed to record blocked offer:', recordError);
+        }
+      }
+    }
     res.status(error.status || 500).json({
       success: false,
-      error: error.message || 'Failed to create click'
+      error: error.message || 'Failed to create click',
+      code: error.code
     });
   }
 });

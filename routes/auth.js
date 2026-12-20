@@ -24,6 +24,12 @@ const crypto = require("crypto");
 const passport = require("passport");
 const { sendPasswordResetEmail } = require("../utils/email");
 const admin = getFirebaseAdmin();
+const {
+  isOtpTestMode,
+  getOtpTestCode,
+  signOtpToken,
+  verifyOtpToken,
+} = require("../utils/otpTestMode");
 
 // Twilio client initialization
 // const client = twilio(
@@ -157,9 +163,23 @@ function formatUserResponse(user) {
   };
 }
 
-// Generate and send OTP
+// Tells the app whether the UAT fixed-code OTP mode is on
+router.get("/otp-config", (req, res) => {
+  if (isOtpTestMode()) {
+    return res.json({ testMode: true, code: getOtpTestCode() });
+  }
+  res.json({ testMode: false });
+});
+
+// Test-mode OTP (UAT only). Real phone checks use Firebase phone auth.
 router.post("/send-otp", async (req, res) => {
   try {
+    if (!isOtpTestMode()) {
+      return res.status(404).json({
+        error: "OTP_NOT_AVAILABLE",
+        message: "Use Firebase phone verification",
+      });
+    }
     const { mobile } = req.body;
 
     if (!mobile) {
@@ -211,8 +231,7 @@ router.post("/send-otp", async (req, res) => {
       });
     }
 
-    // Generate OTP (using hardcoded 1234 for development)
-    const otp = "8078";
+    const otp = getOtpTestCode();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
     // Create OTP verification record
@@ -224,17 +243,13 @@ router.post("/send-otp", async (req, res) => {
 
     await otpVerification.save();
 
-    //In production, send SMS here
-    // const message = await client.messages.create({
-    //   body: `Your Jackson App verification code is: ${otp}`,
-    //   from: process.env.TWILIO_PHONE_NUMBER,
-    //   to: `+${standardizedMobile}`
-    // });
+    // No SMS is sent in test mode
     res.json({
       message: "OTP sent successfully",
       mobile: standardizedMobile,
       expiresIn: "10 minutes",
-      note: "Development mode: OTP is 8078",
+      testMode: true,
+      code: otp,
     });
   } catch (error) {
     console.error("OTP generation error:", error);
@@ -248,7 +263,14 @@ router.post("/send-otp", async (req, res) => {
 // Verify OTP
 router.post("/verify-otp", async (req, res) => {
   try {
-    const { mobile, otp } = req.body;
+    if (!isOtpTestMode()) {
+      return res.status(404).json({
+        error: "OTP_NOT_AVAILABLE",
+        message: "Use Firebase phone verification",
+      });
+    }
+    const { mobile } = req.body;
+    const otp = req.body.otp === undefined ? undefined : String(req.body.otp);
 
     if (!mobile || !otp) {
       return res.status(400).json({
@@ -345,6 +367,7 @@ router.post("/verify-otp", async (req, res) => {
       message: "OTP verified successfully",
       mobile: standardizedMobile,
       verified: true,
+      otpToken: signOtpToken(standardizedMobile),
       note: "You can now proceed with signup",
     });
   } catch (error) {
@@ -419,6 +442,36 @@ router.post(
           error: "Invalid mobile number",
           message:
             "Please enter a valid mobile number (10-15 digits, with or without country code)",
+        });
+      }
+
+      // Phone proof is REQUIRED: a Firebase ID token for the same phone number,
+      // or (UAT test mode only) an otpToken issued by /verify-otp.
+      let phoneProven = false;
+      if (firebaseToken) {
+        const fbAdmin = getFirebaseAdmin();
+        if (!fbAdmin) {
+          return res.status(503).json({
+            error: "PHONE_VERIFICATION_UNAVAILABLE",
+            message: "Phone verification is temporarily unavailable. Please try again later.",
+          });
+        }
+        try {
+          const decoded = await fbAdmin.auth().verifyIdToken(firebaseToken);
+          phoneProven =
+            !!decoded.phone_number &&
+            standardizePhone(decoded.phone_number) === standardizedMobile;
+        } catch (e) {
+          phoneProven = false;
+        }
+      }
+      if (!phoneProven && isOtpTestMode() && req.body.otpToken) {
+        phoneProven = verifyOtpToken(req.body.otpToken, standardizedMobile);
+      }
+      if (!phoneProven) {
+        return res.status(400).json({
+          error: "PHONE_NOT_VERIFIED",
+          message: "Please verify your mobile number",
         });
       }
 

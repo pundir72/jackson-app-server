@@ -7,6 +7,10 @@ const SpinWheelConfig = require("../models/SpinWheelConfig");
 const SpinWheelReward = require("../models/SpinWheelReward");
 const SpinWheelLog = require("../models/SpinWheelLog");
 const { applyTierMultiplierToXP } = require("../utils/xpTierMultiplier");
+const {
+  labelWithAmount,
+  xpLabelWithAmount,
+} = require("../utils/spinDescription");
 
 // Default spin wheel configuration (fallback if no admin config exists)
 const DEFAULT_SPIN_CONFIG = {
@@ -489,7 +493,7 @@ const todaySpins = await SpinWheelLog.countDocuments({
           type: "credit",
           balanceType: "coins",
           amount: coinsEarned,
-          description: `Spin reward - ${selectedReward.name} (${coinsEarned} coins)`,
+          description: `Spin reward - ${labelWithAmount(selectedReward.name, coinsEarned, "coins")}`,
           status: "completed",
           referenceId: spinLog.spinId,
         });
@@ -505,7 +509,13 @@ const todaySpins = await SpinWheelLog.countDocuments({
           type: "credit",
           balanceType: "xp",
           amount: xpEarned,
-          description: `Spin reward - ${selectedReward.name} (Base: ${selectedReward.amount} → VIP: ${vipMultiplier}x → Tier: ${tierMultiplierValue}x (${tierName}) → Total: ${xpEarned} XP)`,
+          description: `Spin reward - ${xpLabelWithAmount(selectedReward.name, {
+            base: selectedReward.amount,
+            vipMultiplier,
+            tierMultiplier: tierMultiplierValue,
+            tierName,
+            total: xpEarned,
+          })}`,
           status: "completed",
           referenceId: spinLog.spinId,
         });
@@ -703,7 +713,13 @@ router.post("/redeem", protect, async (req, res) => {
         type: "credit",
         balanceType: "xp",
         amount: xpEarned,
-        description: `Spin reward - ${spinLog.rewardName} (Base: ${spinLog.reward?.amount || 0} → VIP: ${spinLog.vipMultiplier}x → Tier: ${spinLog.tierMultiplier}x (${spinLog.tierName}) → Total: ${xpEarned} XP)`,
+        description: `Spin reward - ${xpLabelWithAmount(spinLog.rewardName, {
+          base: spinLog.reward?.amount || 0,
+          vipMultiplier: spinLog.vipMultiplier,
+          tierMultiplier: spinLog.tierMultiplier,
+          tierName: spinLog.tierName,
+          total: xpEarned,
+        })}`,
         status: "completed",
         referenceId: spinLog.spinId || spinLog._id.toString(),
       });
@@ -735,7 +751,7 @@ router.post("/redeem", protect, async (req, res) => {
         type: "credit",
         balanceType: "coins",
         amount: coinsEarned,
-        description: `Spin reward - ${spinLog.rewardName || "Coins"} (${coinsEarned} coins)`,
+        description: `Spin reward - ${labelWithAmount(spinLog.rewardName, coinsEarned, "coins")}`,
         status: "completed",
         referenceId: spinLog.spinId || spinLog._id.toString(),
       });

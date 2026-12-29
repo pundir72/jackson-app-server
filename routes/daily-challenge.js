@@ -30,6 +30,7 @@ const getStreakConfig = streakRouter.getStreakConfig;
 const getMilestoneReward = streakRouter.getMilestoneReward;
 const XPTier = require("../models/XPTier");
 const { applyTierMultiplierToXP } = require("../utils/xpTierMultiplier");
+const { labelWithAmount } = require("../utils/spinDescription");
 
 // Helper function to parse accessBenefits multiplier (e.g., "1.5x" -> 1.5)
 function parseAccessBenefitsMultiplier(accessBenefits) {
@@ -2216,7 +2217,7 @@ router.post("/spin", protect, async (req, res) => {
           type: "credit",
           balanceType: "coins",
           amount: coinsEarned,
-          description: `Daily Challenge Spin - ${selectedReward.name} (${coinsEarned} coins)`,
+          description: `Daily Challenge Spin - ${labelWithAmount(selectedReward.name, coinsEarned, "coins")}`,
           status: "completed",
           referenceId: spinLog.spinId,
         });
@@ -2232,7 +2233,7 @@ router.post("/spin", protect, async (req, res) => {
           type: "credit",
           balanceType: "xp",
           amount: xpEarned,
-          description: `Daily Challenge Spin - ${selectedReward.name} (${xpEarned} XP)`,
+          description: `Daily Challenge Spin - ${labelWithAmount(selectedReward.name, xpEarned, "XP")}`,
           status: "completed",
           referenceId: spinLog.spinId,
         });

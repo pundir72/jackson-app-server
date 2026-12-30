@@ -7,6 +7,7 @@
 const express = require('express');
 const router = express.Router();
 const besitosController = require('../controllers/besitos.controller');
+const besitosService = require('../services/besitos.service');
 const auth = require('../middleware/auth');
 const { adminAuth } = require('../middleware/adminAuth');
 const rateLimit = require('express-rate-limit');
@@ -41,7 +42,10 @@ router.get('/health', besitosController.healthCheck);
  * @query   {string} category - Category filter
  * @access  Private (requires authentication)
  */
-router.get('/offers', auth, besitosController.getOffers);
+router.get('/offers', auth, (req, res) => {
+    req.partnerTimeoutMs = besitosService.SCREEN_REQUEST.timeout;
+    return besitosController.getOffers(req, res);
+});
 
 /**
  * @route   GET /api/besitos/user-data/:userId

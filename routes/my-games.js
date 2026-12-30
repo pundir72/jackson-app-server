@@ -39,7 +39,7 @@ router.get('/', protect, async (req, res) => {
       const besitosService = require('../services/besitos.service');
       if (besitosService.isConfigured()) {
         console.log(`[MY-GAMES] 🔄 Starting sync from Besitos for user: ${user._id.toString()}`);
-        const besitosResponse = await besitosService.getUserData(user._id.toString());
+        const besitosResponse = await besitosService.getUserData(user._id.toString(), {}, besitosService.SCREEN_REQUEST);
         console.log(`[MY-GAMES] Besitos response structure:`, {
           hasData: !!besitosResponse.data,
           hasInProgress: !!(besitosResponse.data?.in_progress || besitosResponse.in_progress),
@@ -222,7 +222,14 @@ router.post('/sync', protect, async (req, res) => {
     }
 
     console.log(`[MY-GAMES-SYNC] 🔄 Manual sync requested for user: ${user._id.toString()}`);
-    const besitosResponse = await besitosService.getUserData(user._id.toString());
+    // If Besitos fails, carry on so the BitLabs part is still synced
+    let besitosError = null;
+    let besitosResponse = {};
+    try {
+      besitosResponse = await besitosService.getUserData(user._id.toString(), {}, besitosService.SCREEN_REQUEST);
+    } catch (err) {
+      besitosError = err;
+    }
     const besitosData = besitosResponse.data || besitosResponse;
 
     const inProgressGames = besitosData.in_progress || besitosData.data?.in_progress || [];
@@ -335,9 +342,12 @@ router.post('/sync', protect, async (req, res) => {
       await user.save();
     }
 
+    if (besitosError && bitlabsSyncedCount === 0) throw besitosError;
+
     res.json({
       success: true,
       data: {
+        ...(besitosError && { besitosUnavailable: true }),
         synced: syncedCount,
         bitlabsSynced: bitlabsSyncedCount,
         total: user.games.length
@@ -345,9 +355,17 @@ router.post('/sync', protect, async (req, res) => {
     });
   } catch (error) {
     console.error('[MY-GAMES-SYNC] Error:', error);
+    // Only partner errors carry a status. A partner 4xx (our token, our request)
+    // becomes 502 so the app does not read it as the user's own session failing.
+    if (error.status) {
+      return res.status(error.status >= 500 ? error.status : 502).json({
+        success: false,
+        error: 'Game partner is not responding. Please try again.'
+      });
+    }
     res.status(500).json({
       success: false,
-      error: error.message || 'Failed to sync games'
+      error: 'Failed to sync games'
     });
   }
 });

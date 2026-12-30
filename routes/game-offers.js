@@ -273,7 +273,7 @@ router.post("/install", protect, async (req, res) => {
       const besitosService = require("../services/besitos.service");
       if (besitosService.isConfigured()) {
         console.log(`[GAME-INSTALL] 🔄 Syncing games from Besitos after installation...`);
-        const besitosResponse = await besitosService.getUserData(user._id.toString());
+        const besitosResponse = await besitosService.getUserData(user._id.toString(), {}, besitosService.SCREEN_REQUEST);
         const besitosData = besitosResponse.data || besitosResponse;
         
         const inProgressGames = besitosData.in_progress || besitosData.data?.in_progress || [];

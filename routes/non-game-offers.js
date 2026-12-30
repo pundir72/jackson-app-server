@@ -1944,6 +1944,7 @@ router.get("/surveys", protect, async (req, res) => {
                   const besitosResponse = await besitosService.getSurveysWall(
                     user._id.toString(),
                     besitosQueryParams,
+                    besitosService.SCREEN_REQUEST,
                   );
                   // Besitos returns array of surveys
                   const besitosSurveysArray = Array.isArray(besitosResponse)
@@ -2270,6 +2271,7 @@ router.get("/surveys", protect, async (req, res) => {
           const besitosResponse = await besitosService.getSurveysWall(
             user._id.toString(),
             besitosQueryParams,
+            besitosService.SCREEN_REQUEST,
           );
           const besitosSurveysArray = Array.isArray(besitosResponse)
             ? besitosResponse

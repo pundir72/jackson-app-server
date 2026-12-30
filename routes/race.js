@@ -89,7 +89,7 @@ router.get('/games', protect, async (req, res) => {
         });
     }
     
-    const offers = await BesitosService.getOffers(params);
+    const offers = await BesitosService.getOffers(params, BesitosService.SCREEN_REQUEST);
     // Normalize to race game card structure
     let games = (offers || []).map(o => ({
       id: o.offer_id || o.id || o.game_id || o.slug,

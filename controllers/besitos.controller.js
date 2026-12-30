@@ -34,7 +34,12 @@ exports.getOffers = async (req, res) => {
       queryParams,
     });
 
-    const data = await besitosService.getOffers(queryParams);
+    // Screen routes set req.partnerTimeoutMs; admin pages reuse this handler
+    // without it and keep the client default.
+    const data = await besitosService.getOffers(
+      queryParams,
+      req.partnerTimeoutMs ? { timeout: req.partnerTimeoutMs } : {}
+    );
 
     res.json({
       success: true,
@@ -85,7 +90,11 @@ exports.getUserData = async (req, res) => {
     });
 
     // Fetch data from Besitos API
-    const besitosResponse = await besitosService.getUserData(userId);
+    const besitosResponse = await besitosService.getUserData(
+      userId,
+      {},
+      besitosService.SCREEN_REQUEST
+    );
 
     // Handle different response structures from Besitos API
     // Response might be: { data: {...} } or directly the data object
@@ -1042,7 +1051,11 @@ exports.getSurveysWall = async (req, res) => {
       },
     });
 
-    const data = await besitosService.getSurveysWall(userId, queryParams);
+    const data = await besitosService.getSurveysWall(
+      userId,
+      queryParams,
+      besitosService.SCREEN_REQUEST
+    );
 
     res.json({
       success: true,
@@ -1093,7 +1106,10 @@ exports.getUserProfiling = async (req, res) => {
       targetUserId: userId,
     });
 
-    const data = await besitosService.getUserProfiling(userId);
+    const data = await besitosService.getUserProfiling(
+      userId,
+      besitosService.SCREEN_REQUEST
+    );
 
     res.json({
       success: true,
@@ -1127,7 +1143,10 @@ exports.getMessenger = async (req, res) => {
       userId: req.user?.id,
     });
 
-    const data = await besitosService.getMessenger(req.user?.id);
+    const data = await besitosService.getMessenger(
+      req.user?.id,
+      besitosService.SCREEN_REQUEST
+    );
 
     res.json({
       success: true,

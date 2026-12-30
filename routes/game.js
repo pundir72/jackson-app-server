@@ -127,7 +127,11 @@ async function checkUserBesitosAvailability(userId, externalId, platform) {
   const userCheckPlatform = platform === "ios" ? "ios" : "android";
 
   try {
-    const userData = await besitosService.getUserData(userId, { device_platform: userCheckPlatform });
+    const userData = await besitosService.getUserData(
+      userId,
+      { device_platform: userCheckPlatform },
+      besitosService.SCREEN_REQUEST,
+    );
     const userDataResponse = userData.data || userData;
 
     const inProgressGames = userDataResponse.in_progress || userDataResponse.data?.in_progress || [];
@@ -158,7 +162,10 @@ async function checkBesitosAvailability(game, userProfile, userId) {
     _t: Date.now(),
   };
 
-  const response = await besitosService.getOffers(requestParams);
+  const response = await besitosService.getOffers(
+    requestParams,
+    besitosService.SCREEN_REQUEST,
+  );
   const offers = Array.isArray(response) ? response : response?.data || [];
   if (!Array.isArray(offers) || offers.length === 0) return false;
 
@@ -277,6 +284,8 @@ router.get("/", protect, async (req, res) => {
         // console.log(`[GAME-LIST] 🔄 Starting sync from Besitos for user: ${user._id.toString()}`);
         const besitosResponse = await besitosService.getUserData(
           user._id.toString(),
+          {},
+          besitosService.SCREEN_REQUEST,
         );
         // console.log(`[GAME-LIST] Besitos response structure:`, {
         //   hasData: !!besitosResponse.data,
@@ -655,6 +664,8 @@ router.post("/install", protect, async (req, res) => {
         );
         const besitosResponse = await besitosService.getUserData(
           user._id.toString(),
+          {},
+          besitosService.SCREEN_REQUEST,
         );
         const besitosData = besitosResponse.data || besitosResponse;
 
@@ -2288,6 +2299,8 @@ router.get("/get-game-by-id/:id", protect, async (req, res) => {
           };
         };
         const cap = captureResponse();
+        req.partnerTimeoutMs =
+          require("../services/besitos.service").SCREEN_REQUEST.timeout;
         await besitosController.getOffers(req, cap.res);
         const result = cap.get();
 

@@ -7,6 +7,10 @@
 const axios = require("axios");
 const config = require("../config/config");
 
+// Per-call limit for read-only requests a phone screen waits on. The client
+// default stays 30 s for background jobs, admin pages and reward/streak checks.
+const SCREEN_REQUEST = { timeout: 8000 };
+
 class BesitosService {
   constructor() {
     this.baseURL = config.BESITOS_BASE_URL;
@@ -67,7 +71,7 @@ class BesitosService {
    * @param {Object} queryParams - Query parameters (platform, country, etc.)
    * @returns {Promise<Object>} Offers data
    */
-  async getOffers(queryParams = {}) {
+  async getOffers(queryParams = {}, options = {}) {
     if (!this.isConfigured()) {
       console.error("🟢 [BESITOS SERVICE] Service not configured!");
       throw {
@@ -80,7 +84,10 @@ class BesitosService {
     try {
       const endpoint = `/data/partner/offers/${this.partnerId}`;
 
-      const response = await this.client.get(endpoint, { params: queryParams });
+      const response = await this.client.get(endpoint, {
+        params: queryParams,
+        ...options,
+      });
 
       return response.data;
     } catch (error) {
@@ -134,7 +141,7 @@ class BesitosService {
    * @param {Object} queryParams - Optional query params (e.g., device_platform: "all")
    * @returns {Promise<Object>} User data
    */
-  async getUserData(userId, queryParams = {}) {
+  async getUserData(userId, queryParams = {}, options = {}) {
     if (!this.isConfigured()) {
       throw {
         status: 500,
@@ -154,7 +161,7 @@ class BesitosService {
     try {
       const response = await this.client.get(
         `/data/${this.partnerId}/${userId}`,
-        { params: queryParams }
+        { params: queryParams, ...options }
       );
       return response.data;
     } catch (error) {
@@ -194,7 +201,7 @@ class BesitosService {
    * @param {Object} queryParams - Query parameters
    * @returns {Promise<Object>} Surveys data
    */
-  async getSurveysWall(userId, queryParams = {}) {
+  async getSurveysWall(userId, queryParams = {}, options = {}) {
     if (!this.isConfigured()) {
       throw {
         status: 500,
@@ -213,7 +220,10 @@ class BesitosService {
 
     try {
       const endpoint = `/data/surveys/wall/${this.partnerId}/${userId}`;
-      const response = await this.client.get(endpoint, { params: queryParams });
+      const response = await this.client.get(endpoint, {
+        params: queryParams,
+        ...options,
+      });
       return response.data;
     } catch (error) {
       console.error("Besitos getSurveysWall error:", error);
@@ -226,7 +236,7 @@ class BesitosService {
    * @param {string} userId - User ID
    * @returns {Promise<Object>} Profiling data
    */
-  async getUserProfiling(userId) {
+  async getUserProfiling(userId, options = {}) {
     if (!this.isConfigured()) {
       throw {
         status: 500,
@@ -245,7 +255,8 @@ class BesitosService {
 
     try {
       const response = await this.client.get(
-        `/data/surveys/profiling/${this.partnerId}/${userId}`
+        `/data/surveys/profiling/${this.partnerId}/${userId}`,
+        options
       );
       return response.data;
     } catch (error) {
@@ -259,7 +270,7 @@ class BesitosService {
    * @param {string} userId - User ID (optional for upcoming goals)
    * @returns {Promise<Object>} Messenger data
    */
-  async getMessenger(userId = null) {
+  async getMessenger(userId = null, options = {}) {
     if (!this.isConfigured()) {
       throw {
         status: 500,
@@ -270,7 +281,8 @@ class BesitosService {
 
     try {
       const response = await this.client.get(
-        `/data/messages/${this.partnerId}/upcoming-goals`
+        `/data/messages/${this.partnerId}/upcoming-goals`,
+        options
       );
       return response.data;
     } catch (error) {
@@ -364,3 +376,4 @@ class BesitosService {
 
 // Export singleton instance
 module.exports = new BesitosService();
+module.exports.SCREEN_REQUEST = SCREEN_REQUEST;
